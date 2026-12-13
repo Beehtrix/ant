@@ -40,6 +40,14 @@ func Raw[T any](h Handle, query string, args ...any) *RawQuery[T] {
 // RawFile is Raw with the statement read from a file in fsys, such as an
 // embed.FS. A file that cannot be read is an error at the terminal call.
 func RawFile[T any](h Handle, fsys fs.FS, name string, args ...any) *RawQuery[T] {
+	// fs.ReadFile dereferences fsys, so a nil one panics instead of failing at
+	// the terminal call like every other read error (#503).
+	if fsys == nil {
+		r := Raw[T](h, "", args...)
+		r.err = errors.New("ant: read raw query: no file system")
+		return r
+	}
+
 	text, err := fs.ReadFile(fsys, name)
 	r := Raw[T](h, string(text), args...)
 
