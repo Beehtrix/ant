@@ -45,6 +45,7 @@ func RawFile[T any](h Handle, fsys fs.FS, name string, args ...any) *RawQuery[T]
 	if fsys == nil {
 		r := Raw[T](h, "", args...)
 		r.err = errors.New("ant: read raw query: no file system")
+
 		return r
 	}
 
