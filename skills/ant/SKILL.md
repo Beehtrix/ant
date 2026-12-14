@@ -132,7 +132,9 @@ Calls that take columns of mixed types take `ant.FieldRef`, made with
   `ant.ErrZeroKey`. For keys that sort by time, even within one millisecond,
   generate with `ids.UUIDv7[uuid.UUID]` (package `ant/ids`): a `uuid.UUID` key
   is a `uuid` column, while a `string` key, such as one `ids.UUID` fills, is a
-  `text` column.
+  `text` column. An app's own base struct, embedded in every model, can carry
+  the generator in its own `Configure(b *ant.ModelBuilder[Entity])`: it runs on
+  each model that embeds it, before the model's own `Configure`.
 - `time.Time` fields named `CreatedAt` and `UpdatedAt` are maintained by ant, on any
   model. `ant.Base` is just `ID`, `CreatedAt` and `UpdatedAt`. A zero `UpdatedAt`,
   as in a struct decoded from a request body, is stamped on every save.
@@ -212,7 +214,10 @@ Builder methods never return errors; the terminal call returns everything collec
 Conditions: `ant.Eq`, `Ne`, `Gt`, `Gte`, `Lt`, `Lte`, `Between`, `In`, `NotIn`,
 `Like`, `ILike`, `IsNull`, `IsNotNull`, `EqCol` (column to column), `And`, `Or`, `Not`,
 `InTuples`, `AnyOf`. Several conditions in one `Where`, or several `Where` calls, are
-joined with `AND`. `ant.In(&Users.Age)` with no values matches nothing.
+joined with `AND`. `ant.In(&Users.Age)` with no values matches nothing. For a
+search box, use `ant.Contains(&Users.Name, term)` (or `StartsWith`, `EndsWith`, and
+`IContains` to ignore case), never `ant.Like(field, "%"+term+"%")`: `Contains`
+matches the term as written, while `Like` reads a `%` or `_` in it as a wildcard.
 
 NULL reads as Go: `ant.Eq(&Users.Bio, nil)` is `IS NULL`, and on a nullable column
 `ant.Ne(&Users.Bio, &x)`, `NotIn` and `ant.Not(ant.Eq(...))` with a value also match
@@ -340,7 +345,11 @@ wrote, err := db.Users.Upsert(ctx, alice, ant.OnConflict(&Users.Email))
   the condition is on a unique column. In a transaction, a row another writer
   inserted first is read `FOR UPDATE`, so changing it next cannot deadlock.
 - Constraint errors are the same on every database: `ant.IsUniqueViolation(err)`,
-  `ant.IsForeignKeyViolation(err)`, `ant.IsRetryable(err)`.
+  `ant.IsForeignKeyViolation(err)`, `ant.IsRetryable(err)`. `ant.ConstraintName(err)`
+  says which constraint, such as `users_email_key`, so a handler can answer "email
+  already taken"; SQLite names no unique constraint, and `ant.ConstraintColumns(err)`
+  gives its columns there. Never show the driver's message to a client: it quotes
+  the row's values.
 - For a handler that maps errors to statuses, `ant.KindOf(err)` returns one of
   `ant.KindNotFound`, `ant.KindInvalid`, `ant.KindConflict`, `ant.KindRetry`,
   `ant.KindUnavailable`, `ant.KindCanceled` or `ant.KindInternal`, from the
@@ -468,8 +477,9 @@ err := db.Tx(ctx, func(tx *AppDB) error {
 
 ## Errors
 
-Match with `errors.Is` and `errors.As`, never by text. The common ones:
-`ErrNotFound`, `ErrMultipleRows`, `ErrNoCondition`, `ErrConcurrency`,
+Match with `errors.Is` and `errors.As`, never by text or `==`. The common ones:
+`ErrNotFound` (returned as a `*ant.NotFoundError` naming the model and key, such
+as `ant: not found: User 42`), `ErrMultipleRows`, `ErrNoCondition`, `ErrConcurrency`,
 `ErrConcurrentUse`, `ErrUnsupported` (the database can't do it; ant refuses before
 sending SQL), `ErrNotProbe`, `ErrWrongModel`, `ErrKeyType`, `ErrNoForeignKey`,
 `ErrPaging` (a page number or size below 1, or a negative `Limit` or `Offset`: a
@@ -555,6 +565,10 @@ func TestSignup(t *testing.T) {
 	}
 }
 ```
+
+Isolate also fails the test on a read that repeats more than 10 times (N+1) or a
+join of several one-to-many relations: load relations with `Include`, or pass
+`anttest.NoDiagnostics()` for a test that reads row by row on purpose.
 
 `anttest.NewFactory` builds valid entities, and `q.ToSQL()` returns a query's SQL
 without a database.
